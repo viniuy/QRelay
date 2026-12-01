@@ -1,6 +1,6 @@
 import Slider from '@react-native-community/slider';
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { PRESETS, presetById, type PresetId } from '@/core/transfer/presets';
 import { useSettings } from '@/state/settings';
@@ -11,6 +11,8 @@ import { Toggle } from '@/ui/components/Toggle';
 import { haptic, type MotionMode } from '@/ui/motion';
 import { usePalette } from '@/ui/theme';
 import { mono, sans } from '@/ui/type';
+
+const DEVICE = Platform.OS === 'web' ? 'computer' : 'phone';
 
 export default function Settings() {
   const c = usePalette();
@@ -50,14 +52,14 @@ export default function Settings() {
         <Section title="Animations" />
         <Segmented<MotionMode> options={[{ value: 'system', label: 'Follow system' }, { value: 'always', label: 'Always on' }]} value={s.motion} onChange={s.setMotion} />
         <Text style={[sans(13, 400, { color: c.muted }), { marginTop: 8 }]}>
-          {s.motion === 'system' ? 'Springs and fades follow the Reduce Motion setting of this phone.' : 'Springs and fades run even with Reduce Motion on. The key countdown always runs.'}
+          {s.motion === 'system' ? `Springs and fades follow the Reduce Motion setting of this ${DEVICE}.` : 'Springs and fades run even with Reduce Motion on. The key countdown always runs.'}
         </Text>
 
         <Section title="Feel" />
-        <ToggleRow label="Haptics" value={s.haptics} onChange={s.setHaptics} />
+        {Platform.OS !== 'web' && <ToggleRow label="Haptics" value={s.haptics} onChange={s.setHaptics} />}
         <ToggleRow label="Keep the screen awake while sending or receiving" value={s.keepAwake} onChange={s.setKeepAwake} />
 
-        <Text style={[sans(13, 400, { color: c.muted }), { marginTop: 28 }]}>QRelay keeps nothing off the phone: no accounts, no analytics, no uploads.</Text>
+        <Text style={[sans(13, 400, { color: c.muted }), { marginTop: 28 }]}>{`QRelay keeps nothing off the ${DEVICE}: no accounts, no analytics, no uploads.`}</Text>
       </ScrollView>
     </ScreenFrame>
   );

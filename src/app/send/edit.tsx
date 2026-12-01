@@ -1,11 +1,13 @@
-import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { type EditOp, EditNotReady, type EditResult, opsFor, runEdit } from '@/features/edit/editService';
 import { type CompressLevel } from '@/features/edit/imageCodec';
-import { exportCopy } from '@/files/files';
+import { MAX_FILE_BYTES } from '@/core/transfer/presets';
+import { exportCopy, pickFiles, saveBytes } from '@/files/files';
+import { useHistory } from '@/state/history';
 import { useSend } from '@/state/send';
 import { Button } from '@/ui/components/Button';
 import { badgeFor, BigTitle, FileCard, formatBytes, Gap, NoteBox, Sub } from '@/ui/components/parts';
@@ -29,13 +31,58 @@ const ICONS: Record<EditOp, IconName> = {
 
 export default function Edit() {
   const c = usePalette();
-  const { file, setFile, undoEdit, original } = useSend();
+  const { id: param, solo } = useLocalSearchParams<{ id?: string; solo?: string }>();
+  // Opened from the home screen's Edit tile: one file, edited and saved, not sent.
+  const standalone = solo === '1';
+  const items = useSend((s) => s.items);
+  const setItemFile = useSend((s) => s.setFile);
+  const undoItem = useSend((s) => s.undoEdit);
+  const item = items.find((it) => it.id === param) ?? (param === undefined ? items[0] : undefined);
+  const file = item?.file ?? null;
+  const original = item?.original ?? null;
+  const many = items.length > 1;
   const [selected, setSelected] = useState<EditOp | null>(null);
   const [level, setLevel] = useState<CompressLevel>('sharp');
   const [running, setRunning] = useState(false);
   const [step, setStep] = useState('');
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<EditResult | null>(null);
+  const [kept, setKept] = useState<EditResult | null>(null);
+  const addHistory = useHistory((s) => s.add);
+  const opened = useRef(false);
+
+  // Replaces the send list with one picked file. No component state here, so the
+  // first pick can run from the mount effect.
+  const pickInto = async (popOnCancel: boolean): Promise<boolean> => {
+    try {
+      const picked = await pickFiles({ maxBytes: MAX_FILE_BYTES });
+      if (picked.kind === 'tooLarge') toast(`${picked.name} is over 20 MB. QRelay edits files up to 20 MB.`);
+      if (picked.kind !== 'picked') {
+        if (popOnCancel && useSend.getState().items.length === 0) router.back();
+        return false;
+      }
+      const s = useSend.getState();
+      s.reset();
+      return s.addFile(picked.files[0]);
+    } catch (e) {
+      toast(`That file could not be read. ${e instanceof Error ? e.message : ''}`.trim());
+      return false;
+    }
+  };
+
+  const pickAnother = async () => {
+    if (!(await pickInto(false))) return;
+    setSelected(null);
+    setResult(null);
+    setKept(null);
+  };
+
+  useEffect(() => {
+    if (!standalone || opened.current) return;
+    opened.current = true;
+    if (useSend.getState().items.length === 0) void pickInto(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const run = async () => {
     if (!selected || !file) return;
@@ -51,7 +98,7 @@ export default function Edit() {
         setRunning(false);
         return;
       }
-      setFile(out.file);
+      if (item) setItemFile(item.id, out.file);
       setResult(out);
     } catch (e) {
       toast(e instanceof EditNotReady ? e.message : `That did not work. ${e instanceof Error ? e.message : ''}`.trim());
@@ -65,13 +112,19 @@ export default function Edit() {
     try {
       const outcome = await exportCopy(file.bytes, file.name, file.mime);
       if (outcome === 'saved') toast(`Saved ${file.name}`);
+      // Keep one copy of each edit in QRelay's folder so it shows in Recent.
+      if (standalone && outcome !== 'cancelled' && result && kept !== result) {
+        const saved = saveBytes(file.bytes, file.name, 'edited');
+        addHistory({ name: saved.name, size: file.bytes.length, direction: 'edited', at: Date.now(), uri: saved.uri, mime: file.mime });
+        setKept(result);
+      }
     } catch (e) {
       toast(`Could not save. ${e instanceof Error ? e.message : ''}`.trim());
     }
   };
 
   const undo = () => {
-    undoEdit();
+    if (item) undoItem(item.id);
     setResult(null);
     setSelected(null);
   };
@@ -82,10 +135,24 @@ export default function Edit() {
 
   return (
     <ScreenFrame
-      title="Edit"
+      title={standalone ? 'Edit a file' : many && item ? `Edit ${items.indexOf(item) + 1} of ${items.length}` : 'Edit'}
       actions={
-        result === null ? (
+        standalone && !file ? (
+          <Button label="Choose a file" onPress={() => void pickAnother()} />
+        ) : result === null ? (
           <Button label={opInfo ? opInfo.action : 'Choose an edit'} busy={running} disabled={!selected || !file} onPress={run} />
+        ) : standalone ? (
+          <>
+            <View style={styles.pair}>
+              <View style={{ flex: 1 }}>
+                <Button label="Undo" kind="ghost" onPress={original ? undo : undefined} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button label="Send this" kind="secondary" onPress={() => router.replace('/send')} />
+              </View>
+            </View>
+            <Button label="Save a copy" onPress={saveCopy} />
+          </>
         ) : (
           <>
             <View style={styles.pair}>
@@ -96,17 +163,30 @@ export default function Edit() {
                 <Button label="Save a copy" kind="secondary" onPress={saveCopy} />
               </View>
             </View>
-            <Button label="Send this" onPress={() => router.push('/send/check')} />
+            {many ? <Button label="Back to the list" onPress={() => router.back()} /> : <Button label="Send this" onPress={() => router.push('/send/check')} />}
           </>
         )
       }
     >
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12 }}>
         <BigTitle>{result === null ? 'What should change?' : 'Done'}</BigTitle>
+        {result === null && file && (
+          <>
+            <Gap h={10} />
+            <FileCard name={file.name} meta={`${formatBytes(file.bytes.length)}${original ? ' · already edited' : ''}`} />
+            <Gap h={4} />
+            <Sub>{many ? 'This changes only this file. The others stay as they are.' : 'Pick one change. You can undo it afterwards.'}</Sub>
+            {standalone && !running && (
+              <Press onPress={() => void pickAnother()} haptic="selection" accessibilityRole="button" accessibilityLabel="Choose a different file">
+                <Text style={[mono(12, 500, { color: c.text }), { paddingVertical: 6, textDecorationLine: 'underline' }]}>Choose a different file</Text>
+              </Press>
+            )}
+          </>
+        )}
         {result === null && file && ops.length === 0 && (
           <>
             <Gap h={6} />
-            <Sub>{`Nothing here applies to a ${badgeFor(file.name)} file. It goes as it is.`}</Sub>
+            <Sub>{standalone ? `QRelay has no edits for a ${badgeFor(file.name)} file yet. Choose a different file.` : `Nothing here applies to a ${badgeFor(file.name)} file. It goes as it is.`}</Sub>
           </>
         )}
         <Gap />
@@ -160,7 +240,7 @@ export default function Edit() {
           <Animated.View entering={FadeInDown.duration(ENTER.duration as number).reduceMotion(reduceMotion())}>
             <ResultCard result={result} />
             <Gap h={12} />
-            {file && <FileCard name={file.name} meta={`${formatBytes(file.bytes.length)} · ready to send`} />}
+            {file && <FileCard name={file.name} meta={`${formatBytes(file.bytes.length)} · ${standalone ? (kept === result ? 'saved' : 'not saved yet') : 'ready to send'}`} />}
           </Animated.View>
         )}
       </ScrollView>

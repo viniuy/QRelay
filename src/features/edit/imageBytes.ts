@@ -69,11 +69,11 @@ export function pngFromScanlines(scanlines: Uint8Array, width: number, height: n
 }
 
 // For data that is already zlib-compressed PNG scanlines, such as a PDF Flate image with a PNG predictor.
-export function pngFromIdat(idat: Uint8Array, width: number, height: number, channels: 1 | 3): Uint8Array {
+export function pngFromIdat(idat: Uint8Array, width: number, height: number, channels: 1 | 3, bitDepth: 1 | 8 = 8): Uint8Array {
   const ihdr = new Uint8Array(13);
   writeU32(ihdr, 0, width);
   writeU32(ihdr, 4, height);
-  ihdr[8] = 8;
+  ihdr[8] = bitDepth;
   ihdr[9] = channels === 1 ? 0 : 2;
   const chunks = [chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', new Uint8Array(0))];
   const out = new Uint8Array(8 + chunks.reduce((n, c) => n + c.length, 0));

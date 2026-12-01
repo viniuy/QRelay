@@ -2,7 +2,7 @@
   "expo": {
     "name": "QRelay",
     "slug": "qrelay",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "qrelay",
@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.qrelay.app",
       "supportsTablet": false,
       "infoPlist": {
-        "NSCameraUsageDescription": "QRelay reads the sender's screen through the camera. Frames are decoded on this phone and never stored or uploaded.",
+        "NSCameraUsageDescription": "QRelay uses the camera to read the sender's screen and to photograph pages you scan. QR frames are never stored; scanned pages stay on this phone unless you save or send them.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -45,12 +45,22 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "QRelay reads the sender's screen through the camera. Frames are decoded on this phone and never stored or uploaded.",
+          "cameraPermission": "QRelay uses the camera to read the sender's screen and to photograph pages you scan. QR frames are never stored; scanned pages stay on this phone unless you save or send them.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
       ],
-      "expo-font"
+      "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false
+          }
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -71,7 +81,13 @@
     },
     "platforms": [
       "ios",
-      "android"
-    ]
+      "android",
+      "web"
+    ],
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/icon.png",
+      "bundler": "metro"
+    }
   }
 }

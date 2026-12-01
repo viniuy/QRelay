@@ -100,6 +100,51 @@ Push JS-only fixes to installed APKs without a rebuild:
 npx eas-cli update --channel preview
 ```
 
+### Desktop (Windows)
+
+The same app, built for the web and wrapped in Electron (`desktop/`). It only sends: Send and Edit work exactly like on the phone, and there is no Receive screen. Edited files go to `Documents\QRelay\edited`.
+
+```bash
+npm run desktop         # build the web bundle and open the desktop window
+npm run desktop:store   # build the Microsoft Store package: desktop/release/QRelay <version>.appx
+npm run desktop:dist    # build a portable folder: desktop/release/QRelay
+```
+
+Electron lives in `desktop/package.json` (run `npm --prefix desktop install` once), so phone builds never download it. Nothing loads from the internet. The app icon and Store tiles in `desktop/icon.png` and `desktop/build/` are drawn from the QRelay mark by `npm --prefix desktop run icons`.
+
+#### Microsoft Store
+
+The Store is how QRelay installs on any Windows PC, including ones with Smart App Control on: Microsoft signs the package when it passes certification. Nobody has to buy a certificate.
+
+1. Sign up for a free individual developer account at [storedeveloper.microsoft.com](https://storedeveloper.microsoft.com).
+2. In [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview), create a new MSIX app and reserve the name **QRelay**. If it's taken, reserve another name and change `displayName` in `desktop/electron-builder.config.cjs` to match.
+3. Open the app's **Product identity** page and copy its three values into these variables, then build:
+
+   ```powershell
+   $env:QRELAY_STORE_IDENTITY = "<Package/Identity/Name>"
+   $env:QRELAY_STORE_PUBLISHER = "<Package/Identity/Publisher>"
+   $env:QRELAY_STORE_PUBLISHER_NAME = "<Package/Properties/PublisherDisplayName>"
+   npm run desktop:store
+   ```
+
+   Without them the build uses test values, and Partner Center will reject the file.
+4. Start a submission:
+   - **Pricing:** Free.
+   - **Properties:** category Productivity. Privacy policy URL: [PRIVACY.md](PRIVACY.md) on GitHub.
+   - **Age ratings:** fill in the questionnaire. QRelay has no user-generated content or online features.
+   - **Packages:** upload `desktop/release/QRelay <version>.appx`.
+   - **Store listing:** a description, at least one screenshot (1366×768 or larger) and the 300×300 logo from `desktop/build/store-listing-300.png`.
+   - **Submission options:** the package asks for `runFullTrust`. Explain it in the notes for certification: "Electron desktop app; runs as a full-trust Win32 process. It shows files on screen as QR codes and makes no network connections."
+5. Certification usually takes one to three business days.
+
+Every new upload needs a higher version: raise `version` in `desktop/package.json` before you build.
+
+The first `npm run desktop:store` on a new PC downloads the Windows SDK tools and then fails. Run it again. The config copies the tools to `desktop/.winkit`, because Microsoft's `makeappx.exe` won't start from electron-builder's cache folder: the folder name has an `@` in it.
+
+#### Portable folder
+
+`npm run desktop:dist` builds `desktop/release/QRelay`. Zip it, and the other person runs `QRelay.exe` inside. `npm --prefix desktop run shortcut` adds it to your Start menu. It runs under Smart App Control because `desktop/pack.cjs` copies `electron.exe` unchanged, only renamed, and Windows already trusts that exact file. Keep `electron` pinned to an exact version, because a brand-new release may not be trusted yet. The catch: the exe shows Electron's icon and name in Explorer and the taskbar.
+
 ### Checks
 
 ```bash
