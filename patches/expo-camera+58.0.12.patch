@@ -1,0 +1,48 @@
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+index a676d64..11df6dc 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+@@ -129,6 +129,8 @@ class ExpoCameraView(
+   private var imageCaptureUseCase: ImageCapture? = null
+   private var imageAnalysisUseCase: ImageAnalysis? = null
+   private var barcodeAnalyzer: BarcodeAnalyzer? = null
++  // QRelay: run ML Kit off the UI thread so frames are not dropped behind rendering.
++  private val analysisExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+   private var recorder: Recorder? = null
+   private var barcodeFormats: List<BarcodeType> = emptyList()
+   private var glSurfaceTexture: SurfaceTexture? = null
+@@ -565,9 +567,14 @@ class ExpoCameraView(
+     ImageAnalysis.Builder()
+       .setResolutionSelector(
+         ResolutionSelector.Builder()
+-          .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
++          // QRelay: ML Kit wants ~1080p. The highest sensor size (12-200 MP) makes
++          // each frame take seconds or fail, so scans never arrive on many phones.
++          .setResolutionStrategy(
++            ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
++          )
+           .build()
+       )
++      .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+       .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+       .build()
+       .also { analyzer ->
+@@ -576,7 +583,7 @@ class ExpoCameraView(
+             barcodeAnalyzer = BarcodeAnalyzer(barcodeFormats) {
+               onBarcodeScanned(it)
+             }.also {
+-              analyzer.setAnalyzer(ContextCompat.getMainExecutor(context), it)
++              analyzer.setAnalyzer(analysisExecutor, it)
+             }
+           } catch (e: Exception) {
+             Log.e(CameraViewModule.TAG, "Failed to initialize BarcodeAnalyzer: ${e.message}")
+@@ -842,7 +849,8 @@ class ExpoCameraView(
+       onBarcodeScanned(
+         BarcodeScannedEvent(
+           target = id,
+-          data = barcode.value.toString(),
++          // QRelay: displayValue can be reformatted by ML Kit; send the exact text.
++          data = (barcode.raw ?: barcode.value).toString(),
+           raw = barcode.raw.toString(),
+           type = BarcodeType.mapFormatToString(barcode.type),
+           cornerPoints = cornerPoints,

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -27,7 +27,14 @@ export function ScreenFrame({ title, titleNode, showBack = true, onBack, trailin
   const insets = useSafeAreaInsets();
   const bg = dark ? stage.bg : c.paper;
   const fg = dark ? stage.text : c.text;
-  const bodyEntering = still ? undefined : FadeInDown.duration(ENTER.duration as number).easing(ENTER.easing as (t: number) => number).withInitialValues({ transform: [{ translateY: 12 }] }).reduceMotion(reduceMotion());
+  // Web: a custom entering animation (withInitialValues) makes Reanimated pin the
+  // body with position:absolute when it re-runs, which drops the action buttons
+  // under the header. A plain fade doesn't.
+  const bodyEntering = still
+    ? undefined
+    : Platform.OS === 'web'
+      ? FadeIn.duration(ENTER.duration as number).reduceMotion(reduceMotion())
+      : FadeInDown.duration(ENTER.duration as number).easing(ENTER.easing as (t: number) => number).withInitialValues({ transform: [{ translateY: 12 }] }).reduceMotion(reduceMotion());
   const actionsEntering = still ? undefined : FadeIn.duration(260).delay(80).reduceMotion(reduceMotion());
 
   return (

@@ -6,7 +6,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withSeq
 import { FrameCache, type RenderedFrame } from '@/core/qr/frameCache';
 import { acquireStage, releaseStage } from '@/features/stageLock';
 import { useHistory } from '@/state/history';
-import { useSend } from '@/state/send';
+import { sendTitle, useSend } from '@/state/send';
 import { useSettings } from '@/state/settings';
 import { Button, IconButton } from '@/ui/components/Button';
 import { Tele } from '@/ui/components/parts';
@@ -18,7 +18,7 @@ import { mono, sans } from '@/ui/type';
 
 export default function Stream() {
   const c = usePalette();
-  const { session, file, endSession } = useSend();
+  const { session, items, endSession } = useSend();
   const keepAwake = useSettings((s) => s.keepAwake);
   const addHistory = useHistory((s) => s.add);
 
@@ -77,7 +77,8 @@ export default function Stream() {
   }, [session, cache, paused]);
 
   const done = () => {
-    if (file) addHistory({ name: file.name, size: file.bytes.length, direction: 'sent', at: Date.now(), seconds: elapsedMs / 1000 });
+    const at = Date.now();
+    for (const it of items) addHistory({ name: it.file.name, size: it.file.bytes.length, direction: 'sent', at, mime: it.file.mime, seconds: elapsedMs / 1000 });
     endSession();
     router.dismissAll();
     router.replace('/');
@@ -98,7 +99,7 @@ export default function Stream() {
       titleNode={
         <View>
           <Text style={sans(15, 600, { color: stage.text })} numberOfLines={1}>
-            {file?.name ?? ''}
+            {items.length > 0 ? sendTitle(items) : ''}
           </Text>
           <View style={styles.live}>
             <Blink color={paused ? stage.muted : c.lock} on={!paused} />

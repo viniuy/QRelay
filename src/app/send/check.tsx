@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 import Animated, { FadeIn, interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import { useSend } from '@/state/send';
+import { rawBytes, useSend } from '@/state/send';
 import { useSettings } from '@/state/settings';
 import { Button } from '@/ui/components/Button';
-import { BigTitle, Gap, NoteBox } from '@/ui/components/parts';
+import { ConfirmDialog } from '@/ui/components/ConfirmDialog';
+import { BigTitle, formatBytes, Gap, NoteBox } from '@/ui/components/parts';
 import { Press } from '@/ui/components/Press';
 import { ScreenFrame } from '@/ui/components/ScreenFrame';
 import { toast } from '@/ui/components/Toast';
@@ -19,12 +20,15 @@ export default function Check() {
   const c = usePalette();
   const hold = useSettings((s) => s.keyHoldSeconds);
   const prepare = useSend((s) => s.prepare);
+  const items = useSend((s) => s.items);
+  const [asking, setAsking] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [distance, setDistance] = useState(false);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<string | null>(null);
 
   const go = async () => {
+    setAsking(false);
     if (busy) return;
     setBusy(true);
     try {
@@ -39,7 +43,7 @@ export default function Check() {
   };
 
   return (
-    <ScreenFrame title="Before you start" actions={<Button label="Show the key" kind="key" busy={busy} disabled={!(cameraOpen && distance)} onPress={go} />}>
+    <ScreenFrame title="Before you start" actions={<Button label="Show the key" kind="key" busy={busy} disabled={!(cameraOpen && distance)} onPress={() => setAsking(true)} />}>
       <BigTitle>Two things first</BigTitle>
       <Gap />
       <CheckRow label="Receiver has the camera open" value={cameraOpen} onChange={setCameraOpen} />
@@ -47,8 +51,19 @@ export default function Check() {
       <CheckRow label="Screens 20 to 30 cm apart, no glare" value={distance} onChange={setDistance} />
       <Gap />
       <NoteBox>
-        {`The key shows for ${hold} seconds, then the stream starts. Only a receiver that scanned the key can read the stream. Your brightness goes to 100% until you leave this flow.`}
+        {`The key shows for ${hold} seconds, then the stream starts. Only a receiver that scanned the key can read the stream. ${Platform.OS === 'web' ? 'Turn your screen brightness up before you start.' : 'Your brightness goes to 100% until you leave this flow.'}`}
       </NoteBox>
+      <ConfirmDialog
+        visible={asking}
+        title={items.length === 1 ? 'Send this file?' : `Send these ${items.length} files?`}
+        files={items.map((it) => ({ name: it.file.name, size: it.file.bytes.length }))}
+        body={`${formatBytes(rawBytes(items))} in total. Anyone whose camera reads the amber key can open ${items.length === 1 ? 'it' : 'them'}, so check that only the person you mean is pointing a phone at your screen.`}
+        confirmLabel="Yes, show the key"
+        confirmKind="key"
+        cancelLabel="Not yet"
+        onConfirm={go}
+        onCancel={() => setAsking(false)}
+      />
       {step && (
         <Animated.Text entering={FadeIn.duration(160)} style={[mono(12, 400, { color: c.muted }), { marginTop: 14, textAlign: 'center' }]}>
           {`${step} the file…`}

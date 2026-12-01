@@ -1,4 +1,3 @@
-import { type BarcodeScanningResult, CameraView } from "expo-camera";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,6 +22,8 @@ import {
 import { useSettings } from "@/state/settings";
 import { BlockGrid } from "@/ui/components/BlockGrid";
 import { Button } from "@/ui/components/Button";
+import { ConfirmDialog } from "@/ui/components/ConfirmDialog";
+import { QrScanner } from "@/ui/components/QrScanner";
 import {
   formatBytes,
   NoteBox,
@@ -32,11 +33,12 @@ import {
 } from "@/ui/components/parts";
 import { Reticle } from "@/ui/components/Reticle";
 import { ScreenFrame } from "@/ui/components/ScreenFrame";
+import { toast } from "@/ui/components/Toast";
 import { COLOR, haptic, reduceMotion } from "@/ui/motion";
 import { radius, usePalette } from "@/ui/theme";
 import { mono, sans } from "@/ui/type";
 
-export default function Camera() {
+export default function ReceiveCamera() {
   const c = usePalette();
   const state = useReceive();
   const keepAwake = useSettings((s) => s.keepAwake);
@@ -77,9 +79,21 @@ export default function Camera() {
     }
   }, [state.phase]);
 
-  const onScan = useCallback((result: BarcodeScanningResult) => {
-    if (result.data) useReceive.getState().feed(result.data);
+  const [reads, setReads] = useState(0);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const readCount = useRef(0);
+
+  const onRead = useCallback((text: string) => {
+    readCount.current++;
+    useReceive.getState().feed(text);
   }, []);
+
+  // Native callbacks can fire many times a second; refresh the counter at a calmer pace.
+  useEffect(() => {
+    const t = setInterval(() => setReads(readCount.current), 500);
+    return () => clearInterval(t);
+  }, []);
+
 
   const tint: PhaseTint =
     state.phase === "searching" || state.phase === "failed"
@@ -96,7 +110,9 @@ export default function Camera() {
           ? "Different sender, looking for the key"
           : "Looking for the key"
       : state.phase === "keyLocked"
-        ? `Key locked · session ${state.label}`
+        ? state.accepted
+          ? `Accepted · waiting for the stream`
+          : `Key from session ${state.label} · your call`
         : state.phase === "receiving"
           ? state.otherSessionSeen
             ? "Receiving · ignoring another sender"
@@ -110,6 +126,14 @@ export default function Camera() {
               : "Did not verify";
 
   const eta = etaSeconds(state, now);
+  const asking = state.phase === "keyLocked" && !state.accepted;
+  const many = state.incoming.length > 1;
+  const decline = () => {
+    useReceive.getState().reset();
+    toast("Declined. Nothing was received or saved.");
+    router.dismissAll();
+    router.replace("/");
+  };
   const finishing = state.phase === "verifying" || state.phase === "done";
 
   return (
@@ -149,13 +173,7 @@ export default function Camera() {
       }
     >
       <View style={styles.viewfinder}>
-        <CameraView
-          style={StyleSheet.absoluteFill}
-          facing="back"
-          active={active}
-          barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-          onBarcodeScanned={active ? onScan : undefined}
-        />
+        <QrScanner active={active} onRead={onRead} onError={setCameraError} />
         <Reticle tint={tint} />
         <View style={styles.pillWrap}>
           <StatePill
@@ -174,7 +192,11 @@ export default function Camera() {
           ]}
           numberOfLines={1}
         >
-          {state.name ?? "Waiting for a sender"}
+          {state.name === null
+            ? "Waiting for a sender"
+            : many
+              ? `${state.incoming.length} files: ${state.incoming.join(", ")}`
+              : state.name}
         </Text>
         {state.size !== null && (
           <Text style={mono(12, 400, { color: c.muted })}>
@@ -194,6 +216,7 @@ export default function Camera() {
       </View>
 
       <View style={styles.stats}>
+        <StatCell label="reads" value={`${reads}`} />
         <StatCell label="decode" value={`${state.decodeFps} fps`} />
         <StatCell label="frames" value={`${state.frames}`} />
         <StatCell label="dupes" value={`${state.duplicates}`} />
@@ -212,6 +235,40 @@ export default function Camera() {
           }
         />
       </View>
+
+      {state.phase === "searching" && (
+        <View style={{ marginTop: 12 }}>
+          <NoteBox tint="neutral">
+            {
+              "Aim at the sender's screen from 20 to 30 cm, so their code fills the square. You'll be asked before anything is received."
+            }
+          </NoteBox>
+        </View>
+      )}
+
+      <ConfirmDialog
+        visible={asking}
+        title={many ? `Receive ${state.incoming.length} files?` : "Receive this file?"}
+        files={state.incoming.map((name) => ({
+          name,
+          size: many ? undefined : (state.size ?? undefined),
+        }))}
+        body={`${many ? `${formatBytes(state.size ?? 0)} in total. ` : ""}Accept only if you can see who is sending and you were expecting this. QRelay makes sure the file arrives unchanged, but it cannot tell whether a file is safe to open. Decline and nothing is received or saved.`}
+        confirmLabel="Accept"
+        confirmKind="lock"
+        cancelLabel="Decline"
+        onConfirm={() => {
+          haptic("light");
+          useReceive.getState().accept();
+        }}
+        onCancel={decline}
+      />
+
+      {cameraError && (
+        <View style={{ marginTop: 12 }}>
+          <NoteBox tint="neutral">{`Camera error: ${cameraError}`}</NoteBox>
+        </View>
+      )}
 
       {state.phase === "failed" && state.error && (
         <View style={{ marginTop: 12 }}>

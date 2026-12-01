@@ -5,6 +5,11 @@ import { docxToPdf, DocxUnreadable } from './docxToPdf';
 import { type CompressLevel, IMAGE_LEVELS, PDF_LEVELS, recodeToJpeg } from './imageCodec';
 import { compressPdf } from './pdfCompress';
 import { PdfHasNoText, pdfToDocx } from './pdfToDocx';
+import { parseTsv } from '../ocr/layout';
+import { prepareOcr, readText } from '../ocr/ocr';
+import { bilevelPng, cleanPage } from '../scan/bilevel';
+import { NoTextFound } from '../scan/buildScan';
+import { ocrToDocx } from '../scan/scanDocument';
 
 export type EditOp = 'merge' | 'compress' | 'pdfToWord' | 'wordToPdf' | 'imageToPdf' | 'imageToWord';
 
@@ -26,9 +31,9 @@ export const EDIT_OPS: readonly EditOpInfo[] = [
   { id: 'compress', label: 'Compress', hint: 'Smaller file, fewer frames', action: 'Compress', accepts: (m) => isImage(m) || isPdf(m), available: true },
   { id: 'merge', label: 'Merge PDFs', hint: 'Add PDFs after this one', action: 'Pick the PDFs to add', accepts: isPdf, available: true },
   { id: 'imageToPdf', label: 'Image to PDF', hint: 'One A4 page', action: 'Make a PDF', accepts: isImage, available: true },
-  { id: 'pdfToWord', label: 'PDF to Word', hint: 'Text and headings', action: 'Convert to Word', accepts: isPdf, available: true },
+  { id: 'pdfToWord', label: 'PDF to Word', hint: 'Text, pictures and layout', action: 'Convert to Word', accepts: isPdf, available: true },
   { id: 'wordToPdf', label: 'Word to PDF', hint: 'Fixed layout, any device', action: 'Convert to PDF', accepts: isWord, available: true },
-  { id: 'imageToWord', label: 'Image to Word', hint: 'Reads the text (OCR)', action: 'Read the text', accepts: isImage, available: false, why: 'Not in this build yet' },
+  { id: 'imageToWord', label: 'Image to Word', hint: 'Reads the text (OCR)', action: 'Read the text', accepts: isImage, available: true },
 ];
 
 export function opsFor(mime: string): EditOpInfo[] {
@@ -80,6 +85,8 @@ export async function runEdit(op: EditOp, input: PickedFile, options: EditOption
       return wordToPdf(input, onProgress);
     case 'pdfToWord':
       return pdfToWord(input, onProgress);
+    case 'imageToWord':
+      return imageToWord(input, onProgress);
     default:
       throw new EditNotReady(`${info.label} needs the full build with the document engine.`);
   }
@@ -155,14 +162,14 @@ async function wordToPdf(input: PickedFile, onProgress?: EditProgress): Promise<
   }
   onProgress?.('Done', 1);
   const lost = [
-    report.skippedImages > 0 ? `${report.skippedImages} image${report.skippedImages === 1 ? '' : 's'} left out (only PNG and JPEG outside tables are kept)` : '',
+    report.skippedImages > 0 ? `${report.skippedImages} image${report.skippedImages === 1 ? '' : 's'} left out (only PNG and JPEG can be drawn)` : '',
     report.replacedChars > 0 ? `${report.replacedChars} character${report.replacedChars === 1 ? '' : 's'} outside Latin script shown as ?` : '',
   ].filter(Boolean);
   return {
     file: { name: `${stem(input.name)}.pdf`, mime: 'application/pdf', bytes: report.bytes },
     line: `${report.paragraphs} paragraphs → ${report.pages} page${report.pages === 1 ? '' : 's'}`,
     delta: 'PDF',
-    note: `Text, headings, lists, tables and images kept; the font becomes Helvetica. Headers, footers and text boxes are dropped.${lost.length > 0 ? ` ${lost.join('; ')}.` : ''}`,
+    note: `Styles, lists, tables, images, headers and footers kept. Fonts become the closest of Helvetica, Times or Courier.${lost.length > 0 ? ` ${lost.join('; ')}.` : ''}`,
     before: input.bytes.length,
   };
 }
@@ -181,7 +188,28 @@ async function pdfToWord(input: PickedFile, onProgress?: EditProgress): Promise<
     file: { name: `${stem(input.name)}.docx`, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: report.bytes },
     line: `${report.pages} page${report.pages === 1 ? '' : 's'} → ${report.paragraphs} paragraphs`,
     delta: 'DOCX',
-    note: `Text and headings come across as editable paragraphs. Images, tables and exact layout stay in the PDF.${report.emptyPages > 0 ? ` ${report.emptyPages} page${report.emptyPages === 1 ? ' has' : 's have'} no text layer (scanned) and came out empty.` : ''}`,
+    note: `Fonts, sizes, colours, pictures, shading and spacing come across. Table columns become tab stops.${report.emptyPages > 0 ? ` ${report.emptyPages} page${report.emptyPages === 1 ? ' has' : 's have'} nothing to carry over and came out empty.` : ''}`,
+    before: input.bytes.length,
+  };
+}
+
+async function imageToWord(input: PickedFile, onProgress?: EditProgress): Promise<EditResult> {
+  onProgress?.('Cleaning the picture', 0.05);
+  const jpeg = await recodeToJpeg(input.uri ?? input.bytes, ext(input.name) || 'img', { maxEdge: 2400, quality: 0.9 });
+  const page = cleanPage(jpeg.bytes);
+  await prepareOcr((step) => onProgress?.(step === 'loading' ? 'Loading the text reader' : 'Starting the text reader', 0.2));
+  const tsv = await readText(bilevelPng(page), (f) => onProgress?.('Reading the text', 0.3 + 0.6 * f));
+  const words = parseTsv(tsv);
+  if (words.length === 0) throw new EditNotReady(new NoTextFound().message);
+  onProgress?.('Writing the Word file', 0.95);
+  const bytes = ocrToDocx([{ width: page.width, height: page.height, words }], stem(input.name));
+  onProgress?.('Done', 1);
+  const unsure = words.filter((w) => w.conf >= 0 && w.conf < 60).length;
+  return {
+    file: { name: `${stem(input.name)}.docx`, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes },
+    line: `1 picture → ${words.length} words`,
+    delta: 'DOCX',
+    note: `Editable paragraphs with sizes and indents kept; tables and pictures do not come across.${unsure > 0 ? ` ${unsure} word${unsure === 1 ? ' was' : 's were'} hard to read, so check names and amounts.` : ' Check names and amounts before you rely on them.'}`,
     before: input.bytes.length,
   };
 }

@@ -1,0 +1,19 @@
+{
+  "name": "qrelay-desktop",
+  "productName": "QRelay",
+  "version": "0.3.0",
+  "description": "QRelay for Windows: send files as a stream of QR codes.",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "node pack.cjs",
+    "store": "electron-builder --config electron-builder.config.cjs",
+    "icons": "electron tools/render-icons.cjs",
+    "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File shortcut.ps1"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "^26.18.0"
+  }
+}

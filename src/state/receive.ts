@@ -1,10 +1,18 @@
 import { create } from 'zustand';
 
+import { BUNDLE_MIME, bundleNames, decodeBundle } from '../core/codec/bundle';
 import { sessionLabel } from '../core/codec/framing';
 import { VerificationError } from '../core/crypto/sessionCrypto';
 import { ReceiverSession } from '../core/transfer/receiverSession';
 import { saveBytes, type SavedFile } from '../files/files';
 import { useHistory } from './history';
+
+export interface ReceivedFile {
+  name: string;
+  mime: string;
+  bytes: Uint8Array;
+  saved: SavedFile;
+}
 
 export type ReceivePhase = 'searching' | 'keyLocked' | 'receiving' | 'verifying' | 'done' | 'failed';
 
@@ -14,6 +22,10 @@ interface ReceiveState {
   mime: string | null;
   size: number | null;
   label: string | null;
+  /** Names announced by the key frame, shown before the receiver accepts. */
+  incoming: string[];
+  /** Nothing past the key is read until the receiver says yes. */
+  accepted: boolean;
   blockCount: number;
   blockSize: number;
   solved: number;
@@ -26,11 +38,11 @@ interface ReceiveState {
   startedAt: number;
   dataStartedAt: number | null;
   finishedAt: number | null;
-  saved: SavedFile | null;
-  bytes: Uint8Array | null;
+  files: ReceivedFile[];
   error: string | null;
   solvedMap: Uint8Array;
   reset: () => void;
+  accept: () => void;
   feed: (raw: string) => void;
 }
 
@@ -46,6 +58,8 @@ const initial = () => ({
   mime: null,
   size: null,
   label: null,
+  incoming: [] as string[],
+  accepted: false,
   blockCount: 0,
   blockSize: 0,
   solved: 0,
@@ -58,8 +72,7 @@ const initial = () => ({
   startedAt: Date.now(),
   dataStartedAt: null,
   finishedAt: null,
-  saved: null,
-  bytes: null,
+  files: [] as ReceivedFile[],
   error: null,
   solvedMap: new Uint8Array(0),
 });
@@ -77,9 +90,12 @@ export const useReceive = create<ReceiveState>((set, get) => ({
     set(initial());
   },
 
+  accept: () => set({ accepted: true }),
+
   feed: (raw) => {
     const s = get();
     if (s.phase === 'verifying' || s.phase === 'done' || s.phase === 'failed') return;
+    if (session.hasKey && !s.accepted) return;
     const event = session.feed(raw);
     const now = Date.now();
 
@@ -100,6 +116,7 @@ export const useReceive = create<ReceiveState>((set, get) => ({
           mime: key.mime,
           size: key.rawSize,
           label: sessionLabel(key.sessionId),
+          incoming: key.mime === BUNDLE_MIME ? bundleNames(key.name) : [key.name],
           blockCount: key.blockCount,
           blockSize: key.blockSize,
           solvedMap: new Uint8Array(key.blockCount),
@@ -149,19 +166,31 @@ async function finish(set: (partial: Partial<ReceiveState>) => void): Promise<vo
   try {
     await new Promise((r) => setTimeout(r, 30));
     const bytes = await session.finish();
-    const saved = saveBytes(bytes, key.name, 'received');
+    let parts: { name: string; mime: string; bytes: Uint8Array }[];
+    if (key.mime === BUNDLE_MIME) {
+      try {
+        parts = decodeBundle(bytes);
+      } catch (e) {
+        throw new VerificationError(e instanceof Error ? e.message : String(e));
+      }
+    } else {
+      parts = [{ name: key.name, mime: key.mime, bytes }];
+    }
+    const files = parts.map((p) => ({ ...p, saved: saveBytes(p.bytes, p.name, 'received') }));
     const finishedAt = Date.now();
-    set({ phase: 'done', bytes, saved, finishedAt });
+    set({ phase: 'done', files, finishedAt });
     const st = useReceive.getState();
-    useHistory.getState().add({
-      name: saved.name,
-      size: bytes.length,
-      direction: 'received',
-      at: finishedAt,
-      uri: saved.uri,
-      mime: key.mime,
-      seconds: (finishedAt - st.startedAt) / 1000,
-    });
+    for (const f of files) {
+      useHistory.getState().add({
+        name: f.saved.name,
+        size: f.bytes.length,
+        direction: 'received',
+        at: finishedAt,
+        uri: f.saved.uri,
+        mime: f.mime,
+        seconds: (finishedAt - st.startedAt) / 1000,
+      });
+    }
   } catch (e) {
     const verification = e instanceof VerificationError;
     set({
